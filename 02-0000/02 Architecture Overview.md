@@ -1,8 +1,12 @@
+<a name="idtop"></a>
+
+# 2 Architecture Overview
+
 TVI-CAMS is an internal multi-tenant compliance working layer for TVI schools running TESDA scholarship batches (TWSP/CFSP): batch lifecycle, documents, LAMR evidence, and TESDA billing documents generated as populated `.docx` files. TESDA SIS/T2MIS/BSRS stay authoritative — this is an internal working layer, and no UI copy may imply official approval or submission (RULES rule 27, locked by ADR-001).
 
-This page is the map: stack, request path, auth chain, routing model, import boundaries, module catalog, docs precedence, build/run/test. Depth lives with the neighbours — [Supabase Data Model and RLS Policies](Supabase-Data-Model-and-RLS-Policies) for schema, migrations and policies; [Module Boundaries and the Data Layer Pattern](Module-Boundaries-and-the-Data-Layer-Pattern) for import zones, the fetch → map → derive contract, snapshots and the enum bridge.
+This page is the map: stack, request path, auth chain, routing model, import boundaries, module catalog, docs precedence, build/run/test. Depth lives with the neighbours — [Supabase Data Model and RLS Policies](03-Supabase-Data-Model-and-RLS-Policies) for schema, migrations and policies; [Module Boundaries and the Data Layer Pattern](04-Module-Boundaries-and-the-Data-Layer-Pattern) for import zones, the fetch → map → derive contract, snapshots and the enum bridge.
 
-## Stack and runtime
+## 2.1 Stack and runtime
 
 | Concern | Choice | Notes |
 | --- | --- | --- |
@@ -16,7 +20,9 @@ This page is the map: stack, request path, auth chain, routing model, import bou
 
 One hosted project and no staging is why RULES rule 36 is a `[deny]`: no agent statement runs against the live project, read-only `select`s included, without explicit permission.
 
-## The auth chain
+**[Back to top](#idtop)**
+
+## 2.2 The auth chain
 
 Authorization is layered so that only the last layer decides and every earlier layer can only narrow.
 
@@ -42,7 +48,7 @@ sequenceDiagram
 2. **`app/(dashboard)/layout.tsx` is the sole authentication gate.** It calls `requireAuthenticatedUser()` and redirects an anonymous visitor to `/sign-in`. A route outside `(dashboard)` is unguarded until it adds its own check — `app/api-docs/page.tsx` calls the same helper directly. The gate belongs to the component that renders protected data, not to middleware, because Clerk deprecated `createRouteMatcher` in favour of exactly this.
 3. **The gate resolves identity once and every downstream decision takes its input from that result.** One `getProfileSnapshot()` read supplies the nav's admin row (via `resolveTrustedRole`, which narrows the DB role to admin/coordinator/viewer/trainer or `null`), the Sidebar user card, the school switcher and its default school; `isPlatformAdmin()` is a *separate* axis read through a `security definer` RPC because `public.platform_admins` is deliberately unreadable through the anon client (ADR-006). The boolean helper is right for nav only: a failed check hides the row rather than rendering a link into a denial, while the route itself, not the nav, tells `denied` from `sync-failed` because the two need different screens (RULES rule 24).
 4. **The Supabase client carries the caller, not a static key.** `lib/supabase/server.ts` builds an **anon-key** client whose `accessToken` callback returns the Clerk session token — Clerk's native third-party-auth integration, not a JWT template (deprecated 1 Apr 2025), because this schema needs no custom claims: `app_private.*` reads only `sub`. The callback is re-invoked on expiry, so `supabase.auth.*` must never be called on this client (RULES rule 3).
-5. **Postgres RLS makes every authorization decision** from that identity. RLS is the boundary; hiding a button is usability only. The helper chain and policy map are on [Supabase Data Model and RLS Policies](Supabase-Data-Model-and-RLS-Policies).
+5. **Postgres RLS makes every authorization decision** from that identity. RLS is the boundary; hiding a button is usability only. The helper chain and policy map are on [Supabase Data Model and RLS Policies](03-Supabase-Data-Model-and-RLS-Policies).
 
 **Failure mode — a missing token must throw, never query as `anon`** (RULES rule 3). An `anon` query returns zero rows with no error, indistinguishable from "this user has no batches" — the dangerous outcome in a compliance tool. The throw is lazy, inside the `accessToken` callback when the query runs, so it surfaces as a query error and each caller's `catch` maps it to `sync-failed`. `NO_CLERK_TOKEN_MESSAGE` is exported so "not signed in" can be told from "Supabase rejected the token"; the dev-only `/api/debug/auth-check` route reports that verdict and `404`s in production.
 
@@ -52,7 +58,9 @@ Two routes sit outside the gate by design: `/api/openapi.json` checks `getAuthUs
 
 **`service_role` is one path only.** `lib/supabase/service.ts` bypasses RLS and is confined to the webhook: route → `modules/auth/data/provisioning.ts` (creates `profiles` on `user.created`/`user.updated` as `viewer` plus, only from an invitation grant, a first membership; flips `is_active = false` on `user.deleted`; never hard-deletes). `SUPABASE_SERVICE_ROLE_KEY` must never be `NEXT_PUBLIC_`-prefixed or read outside that file (RULES rule 3).
 
-## Scoped routing — `/t/<tenantCode>`
+**[Back to top](#idtop)**
+
+## 2.3 Scoped routing — `/t/<tenantCode>`
 
 Tenant context lives in the URL path segment (locked domain fact). `/t/<school>/<section>` is a *selection* over rows RLS already allows, never an authorization of its own (RULES rule 2) — but it is validated server-side so a wrong-school read is impossible rather than merely unlikely.
 
@@ -67,7 +75,9 @@ The unscoped surfaces are `/overview`, `/trainer/**`, `/schools`, `/users`, `/pr
 
 **No layout owns the KPI row, and the two dashboards do not even share a widget.** App Router does not re-render a parent layout on client navigation, so a root-layout-owned row kept showing the previous school's numbers after a school switch: the school dashboard renders `KpiSummary` from its own page, and `/trainer` renders `MetricsRow` from its own page, so a furniture-level change to one never reaches the other. Both omit the row entirely when their batch snapshot is non-`ok` rather than rendering zeros.
 
-## Role: trusted authority vs. presentation
+**[Back to top](#idtop)**
+
+## 2.4 Role: trusted authority vs. presentation
 
 Role authority is `profiles.role` — the column RLS reads — through `resolveTrustedRole`. Clerk is identity only; its `publicMetadata` was a fallback that once let one admin render as ADMIN and VIEWER on the same screen, so authority no longer consults it. A signed-in user with no profile row resolves to `null` and callers narrow to the least-privilege `viewer`.
 
@@ -75,7 +85,9 @@ Role authority is `profiles.role` — the column RLS reads — through `resolveT
 
 Admin is the school's proprietor, coordinator the day-to-day staff; every policy pairs them, so the difference records who someone is, not what they may do. Payload trimming is server-side, never CSS (rule 5): `MetricsRow` takes `hideBilling` for the trainer dashboard, `billing`/`report` refuse trainers outright, and viewer is read-only, server-denied on writes rather than merely hidden (rule 4). Server Actions re-derive the role server-side, so a rendered form is never the authority; RLS enforces the same distinctions underneath.
 
-## The four-layer import model
+**[Back to top](#idtop)**
+
+## 2.5 The four-layer import model
 
 Code is grouped by domain, not by file type (DDD-influenced, TES-68). Everything sits in a one-way hierarchy — `app → modules → shared → lib/supabase` — enforced by `import/no-restricted-paths` in [`eslint.config.mjs`](https://github.com/shuakyle21/tesda-compliance-manager/blob/main/eslint.config.mjs) (RULES rule 7).
 
@@ -113,9 +125,11 @@ flowchart TD
     MU -. "forbidden" .-> SD
 ```
 
-The load-bearing zones: `database.types.ts` is importable only from `data/` layers and `lib/supabase` itself, so components take domain types from `shared/types.ts` (rule 10); `shared/` never imports upward (rule 9); every module's `data/**` is forbidden to every *other* module (rule 8); no index barrels — deep imports are the convention (rule 13). The snapshot union, the total `DB_TO_UI_STAGE` enum map and the regeneration contract are on [Module Boundaries and the Data Layer Pattern](Module-Boundaries-and-the-Data-Layer-Pattern).
+The load-bearing zones: `database.types.ts` is importable only from `data/` layers and `lib/supabase` itself, so components take domain types from `shared/types.ts` (rule 10); `shared/` never imports upward (rule 9); every module's `data/**` is forbidden to every *other* module (rule 8); no index barrels — deep imports are the convention (rule 13). The snapshot union, the total `DB_TO_UI_STAGE` enum map and the regeneration contract are on [Module Boundaries and the Data Layer Pattern](04-Module-Boundaries-and-the-Data-Layer-Pattern).
 
-## Module catalog
+**[Back to top](#idtop)**
+
+## 2.6 Module catalog
 
 One module per PRD FR under `modules/`, plus `shell` for app chrome — **14 modules, the same set as the ESLint `domains` array**. New code goes inside its owning module, never in a new top-level folder (RULES rule 12).
 
@@ -136,7 +150,9 @@ One module per PRD FR under `modules/`, plus `shell` for app chrome — **14 mod
 | [`reports`](https://github.com/shuakyle21/tesda-compliance-manager/blob/main/modules/reports/README.md) | FR-15 | pure EGACE/employment helpers, the dependency-free XLSX writer, and `ui/exportXlsx.ts` — the module's first real-tooling export unit (DOM/Blob download over the T2MIS layout); `{domain,ui}` only, with no `data/`, so the report page fetches through `modules/batches/data/{batches,learners}.ts` itself |
 | [`shell`](https://github.com/shuakyle21/tesda-compliance-manager/blob/main/modules/shell/README.md) | (none) | app chrome — `NavDrawerProvider`, `Sidebar`, `Topbar`, `MobileHeader`, `MetricsRow`, `AuthHeader` — a module, not `shared/`, because it carries tenant and data context |
 
-## Docs precedence and the ADR chain
+**[Back to top](#idtop)**
+
+## 2.7 Docs precedence and the ADR chain
 
 `RULES.md` is the checklist of non-negotiable *what*, each rule tagged with its enforcement level (`hook`, `deny`, `lint`, `types`, `rls`, `review`); `CLAUDE.md` explains the *why*. **Where they disagree, `RULES.md` wins** and the drift gets fixed — rule 34 still claims no test runner exists, while `tests/unit/` is substantial and green is the gate.
 
@@ -151,9 +167,11 @@ Below the rules the order is fixed and every layer outranks the one under it: `d
 
 Also live: ADR-007 retired the fixed ≥5-absence rule and replaced it with dropout on absences above 20% of `total_sessions` **or** 3 consecutive unexcused absences; ADR-008 (proposed) would record `batches.billing_deadline` instead of counting urgency down from `end_date`. ADR-002 and ADR-005 remain load-bearing for scope (the prototype portrays the ADR-001 target; one membership per profile, seeds never migrations — never a migration, because Clerk IDs differ per instance and a migration would insert dead identities).
 
-Other locked facts code must not contradict: ULI is the permanent learner key; tenant context lives in the URL path; alerts are computed on read. Schema state and the migration ledger are on [Supabase Data Model and RLS Policies](Supabase-Data-Model-and-RLS-Policies); dev fixtures live in `supabase/seeds/`, which nothing runs automatically.
+Other locked facts code must not contradict: ULI is the permanent learner key; tenant context lives in the URL path; alerts are computed on read. Schema state and the migration ledger are on [Supabase Data Model and RLS Policies](03-Supabase-Data-Model-and-RLS-Policies); dev fixtures live in `supabase/seeds/`, which nothing runs automatically.
 
-## Build, run, and test
+**[Back to top](#idtop)**
+
+## 2.8 Build, run, and test
 
 | Command | What it does |
 | --- | --- |
@@ -165,14 +183,20 @@ Other locked facts code must not contradict: ULI is the permanent learner key; t
 | `pnpm test:e2e` | Playwright (`e2e/auth.spec.ts`, dev server on `:3000`) |
 | `pnpm preview` | static design preview bundle on `:5000` |
 
-`tests/unit/` is the merge gate — but a **local** one: no CI workflow runs `tsc`, `vitest`, `lint` or `build`, so green is self-imposed and a PR can merge with all checks green and the loop never run. It covers mappers, domain rules and the route-scope/tenant-access folds with fixed as-of dates. It pins the ladder's own invariants, and `tests/unit/tenant-access.test.ts` is the sharpest example — it imports `tenantAccessOf`/`withTenantAccess` from `modules/tenancy/domain/access` with `deriveTenantAccess` from `modules/tenancy/data/tenancy`, and covers the `deriveTenantAccess` verdicts (a missing profile row is `none`; `sync-failed` and `unconfigured` are `unknown`), the `withTenantAccess` partition (only an `ok` snapshot is rewritten, and never a failure), and the membership verdict every route's `withTenantAccess` call depends on — so `unknown` can never be "simplified" into `none` and a real error can never be masked by the tidier explanation. `tests/unit/supabase-server.test.ts` pins the anon-key client shape and the throw on a missing token; `tests/unit/tenant-scope.test.ts` pins that a scope is built only for a caller's own school while Clerk metadata never overrides `profiles.role`. The Playwright spec proves unauthenticated access to `/dashboard` lands on `/sign-in` — proof that the layout, not `proxy.ts`, is the gate — and it boots its own dev server, so it costs Clerk test keys. **Real-Supabase RLS/tenant-isolation tests are still outstanding** and must run against the hosted project with no mocks (rule 35) — which puts them behind rule 36's permission gate. A first-run walkthrough is on [Quickstart](Quickstart-and-Change-Routing).
+`tests/unit/` is the merge gate — but a **local** one: no CI workflow runs `tsc`, `vitest`, `lint` or `build`, so green is self-imposed and a PR can merge with all checks green and the loop never run. It covers mappers, domain rules and the route-scope/tenant-access folds with fixed as-of dates. It pins the ladder's own invariants, and `tests/unit/tenant-access.test.ts` is the sharpest example — it imports `tenantAccessOf`/`withTenantAccess` from `modules/tenancy/domain/access` with `deriveTenantAccess` from `modules/tenancy/data/tenancy`, and covers the `deriveTenantAccess` verdicts (a missing profile row is `none`; `sync-failed` and `unconfigured` are `unknown`), the `withTenantAccess` partition (only an `ok` snapshot is rewritten, and never a failure), and the membership verdict every route's `withTenantAccess` call depends on — so `unknown` can never be "simplified" into `none` and a real error can never be masked by the tidier explanation. `tests/unit/supabase-server.test.ts` pins the anon-key client shape and the throw on a missing token; `tests/unit/tenant-scope.test.ts` pins that a scope is built only for a caller's own school while Clerk metadata never overrides `profiles.role`. The Playwright spec proves unauthenticated access to `/dashboard` lands on `/sign-in` — proof that the layout, not `proxy.ts`, is the gate — and it boots its own dev server, so it costs Clerk test keys. **Real-Supabase RLS/tenant-isolation tests are still outstanding** and must run against the hosted project with no mocks (rule 35) — which puts them behind rule 36's permission gate. A first-run walkthrough is on [Quickstart](01-Quickstart-and-Change-Routing).
 
-## Design material — do-not-edit zones
+**[Back to top](#idtop)**
+
+## 2.9 Design material — do-not-edit zones
 
 `assets/`, `preview/`, `screenshots/`, `ui_kits/`, `uploads/` are ported verbatim, `globalIgnores`-excluded from lint and edit-blocked by `.claude/hooks/protect-static-dirs.sh`; `FIGMA FILES/`, `diagrams/`, `.design-sync/` are review-level artifacts (rules 28–29). Edit the source design files instead, or ask first. Styling is Tailwind v4 with no `design-system.md` page — the UI rules themselves are [RULES.md §4](https://github.com/shuakyle21/tesda-compliance-manager/blob/main/RULES.md), rules 21–26.
 
-## Related pages
+**[Back to top](#idtop)**
 
-- [Supabase Data Model and RLS Policies](Supabase-Data-Model-and-RLS-Policies) — tables, enums, `app_private.*` helpers, migration ledger
-- [Module Boundaries and the Data Layer Pattern](Module-Boundaries-and-the-Data-Layer-Pattern) — import zones, fetch → map → derive, snapshots, enum bridge
-- [Quickstart](Quickstart-and-Change-Routing) — task routing and verification loop
+## 2.10 Related pages
+
+- [Supabase Data Model and RLS Policies](03-Supabase-Data-Model-and-RLS-Policies) — tables, enums, `app_private.*` helpers, migration ledger
+- [Module Boundaries and the Data Layer Pattern](04-Module-Boundaries-and-the-Data-Layer-Pattern) — import zones, fetch → map → derive, snapshots, enum bridge
+- [Quickstart](01-Quickstart-and-Change-Routing) — task routing and verification loop
+
+**[Back to top](#idtop)**
