@@ -6,6 +6,8 @@ The first page to open before touching TVI-CAMS. It orients you, points at the p
 
 ## 1.1 What TVI-CAMS is
 
+![TVI-CAMS sign-in](<screenshots/login page.png>)
+
 TVI-CAMS (TESDA Compliance Manager) is an **internal multi-tenant compliance working layer** for TVI schools running TESDA scholarship batches (TWSP/CFSP). It tracks batch lifecycle, documents, attendance, and LAMR evidence, and generates the school's billing documents as populated `.docx` templates — TSF/Allowance, Training Cost, Entrepreneurship; Assessment Fee is out of scope (ADR-001).
 
 **The official-systems boundary.** This tool never holds official standing. TESDA's **SIS, T2MIS, and BSRS remain authoritative** for official records, approved qualification maps, schedules, ULI records, attendance submissions, billing documents, and required reports; the database stores internal working copies, evidence, status tracking, and references to official records. UI copy must never imply official TESDA approval or submission (rule 27), and a packet marked `submitted` or `settled` is a person's bookkeeping note, not an official fact (ADR-003 P3). Practical consequence: never "fix" a discrepancy by editing the app to match a screen, and never write "submitted to TESDA" for an action that only flips a column here.
